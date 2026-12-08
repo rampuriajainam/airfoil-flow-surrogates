@@ -4,7 +4,7 @@ My own run through the WiDS 6.0 project [wids-airflow-wings](https://github.com/
 The task: take an airfoil shape and the free-stream velocity, and predict the pressure and the two velocity components around it on a 128 x 128 grid.
 I trained a plain CNN, a U-Net and an FNO on the same data with the same split and metric, and compared them on wing shapes they never saw.
 
-Short version: **the FNO is the best of the three on every channel**, also when I give the U-Net the same training time, and it is the only one that still works when the input is downsampled to 64 x 64.
+Short version: **the FNO is the best of the three on every channel**, also when I give the U-Net the same training time, and it is the only one that still works on a different grid: downsampled to 64 x 64, and on a real 256 x 256 CFD run I made for the test wings (trained on 128 only, no retraining).
 Pressure is hard for all of them. Most of that error is a constant pressure offset per sample that the inputs do not really determine.
 
 ## Data and setup
@@ -116,6 +116,38 @@ The FFT treats the field as periodic, and our flow is not periodic at the edges,
 
 ![worst](figures/test_worst_0.png)
 
+## 256 x 256: new CFD for the test wings
+
+The dataset only exists at 128 x 128, so for a finer-grid test I needed real ground truth.
+I re-ran the CFD for all 90 test cases with the generator from [Deep-Flow-Prediction](https://github.com/thunil/Deep-Flow-Prediction) (`data/dataGen.py`): same airfoil, same free stream, same mesh template and solver settings (simpleFoam, Spalart-Allmaras, 500 iterations), and only changed the sampling grid to 256 x 256.
+Script: [cfd256/gen_test.py](cfd256/gen_test.py). I ran it in WSL with OpenFOAM v2112 and gmsh 4.8. It takes about 2 min per case, so about 20 min for 90 cases with 12 running at a time.
+Two small changes were needed for the newer versions: `-format msh2` for gmsh, and an explicit `freestreamValue uniform 0` for the `freestreamPressure` boundary.
+
+On the 256 grid every second point is exactly a point of the 128 grid. So my 256 result subsampled `[::2, ::2]` is my own 128 version of each case, and the masks match the official files pixel for pixel.
+
+**My re-run is not identical to the official data.** The difference (relative L2, p / ux / uy) is 0.51 / 0.085 / 0.19 over all 90 cases.
+For attached flow it is close (ux within 2%). The big differences are high-angle cases with separated flow, where the steady solver does not really converge in 500 iterations, so the field at iteration 500 depends on small details (solver version, mesh).
+So I compare the models on 128 vs 256 **from my own runs**, and also on the 55 "clean" cases where my run agrees with the official one (ux within 5%).
+
+![rerun](figures/rerun_vs_official.png)
+
+Models trained only on 128 x 128, run on 256 x 256 inputs without any change (mean over 3 seeds):
+
+| model | cases | my 128 p | my 128 ux | my 128 uy | 256 p | 256 ux | 256 uy |
+|---|---|---|---|---|---|---|---|
+| CNN | all 90 | 0.645 | 0.110 | 0.294 | 0.973 | 0.186 | 0.512 |
+| U-Net | all 90 | 0.559 | 0.103 | 0.240 | 0.841 | 0.164 | 0.458 |
+| FNO | all 90 | 0.441 | 0.097 | 0.223 | **0.441** | **0.100** | **0.224** |
+| CNN | clean 55 | 0.545 | 0.042 | 0.229 | 0.933 | 0.089 | 0.442 |
+| U-Net | clean 55 | 0.482 | 0.040 | 0.186 | 0.822 | 0.072 | 0.420 |
+| FNO | clean 55 | 0.285 | 0.030 | 0.155 | **0.282** | **0.031** | **0.156** |
+
+The FNO gives the same error at 256 as at 128. The CNN and U-Net get roughly 1.5 to 2.5x worse.
+This also holds for the full-budget U-Net (clean: ux 0.031 at 128, 0.073 at 256) and for the dimensionless FNO (clean: p 0.212 at 128, 0.209 at 256). All numbers are in [results/test256.csv](results/test256.csv).
+The absolute numbers are higher than on the official test set because of the re-run differences above. The point here is the change from 128 to 256 on the same data.
+
+![256](figures/test256_sample.png)
+
 ## Why is the pressure error so high?
 
 All models sit at about 0.5 to 0.6 for pressure, while ux is around 0.04 to 0.07.
@@ -158,6 +190,9 @@ python evaluate.py         # val / test / test64 / timing -> results/
 python plots.py
 python pressure_offset.py cnn_l1_s0 unet_l1_s0 unet_noskip_l1_s0 fno_m32_pad_l1_s0
 python error_vs_speed.py fno_m32_pad_l1_s0 fno_m32_pad_l1_dimless_s0
+# 256 x 256 test (CFD in WSL with OpenFOAM v2112 + gmsh, generator repo cloned to /root/runs/dfp)
+python3 cfd256/gen_test.py --src128 <official test folder> --dfp /root/runs/dfp/data --out <dir> --workers 12
+python eval256.py --dir ../airfoil_data/test256
 ```
 
 - `data.py`: converts the .npz files once into one normalised array, and loads the training set onto the GPU (much faster than reading files every epoch)
