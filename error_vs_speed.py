@@ -26,7 +26,7 @@ out = {}
 for run in sys.argv[1:]:
     s = json.load(open(f"runs/{run}/summary.json"))
     model = build(s["model"], s["modes"] or 16, s["pad"] or 0).to(dev)
-    model.load_state_dict(torch.load(f"runs/{run}/best.pt", map_location=dev))
+    model.load_state_dict(torch.load(f"runs/{run}/best.pt", map_location=dev, weights_only=False))  # own checkpoints; FNO state dict stores its activation
     if s.get("dimless"):
         model = DimlessModel(model, dl)
     model.eval()

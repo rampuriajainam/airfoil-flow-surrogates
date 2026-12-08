@@ -71,7 +71,7 @@ for path in sorted(glob.glob("runs/*/summary.json")):
     if s["name"].startswith("overfit") or "model" not in s:
         continue
     model = build(s["model"], s["modes"] or 16, s["pad"] or 0).to(dev)
-    model.load_state_dict(torch.load(os.path.join(os.path.dirname(path), "best.pt"), map_location=dev))
+    model.load_state_dict(torch.load(os.path.join(os.path.dirname(path), "best.pt"), map_location=dev, weights_only=False))  # own checkpoints; FNO state dict stores its activation
     if s.get("dimless"):
         model = DimlessModel(model, Dimless(data))
     model.eval()
@@ -79,6 +79,9 @@ for path in sorted(glob.glob("runs/*/summary.json")):
     notes = (f"{s['loss']} loss on fluid pixels, Adam lr {s['lr']} cosine to {s['lr'] / 100}, "
              f"batch {s['batch']}, {s['epochs']} epochs (best {s['best_epoch']}), "
              f"budget {s['budget_minutes']} min or {s['max_epochs']} epochs on RTX 4060 Laptop")
+    if s.get("fixed_budget"):
+        label += "_fullbudget"
+        notes += "; epochs planned from epoch 2 so the full budget is used"
     if s.get("dimless"):
         label += "_dimless"
         notes += "; targets p/|v|^2 and v/|v| (NOT the protocol normalisation)"
@@ -103,7 +106,7 @@ with open("results/jainam_rampuria.csv", "w", newline="") as f:
 groups = {}
 for r in rows:
     groups.setdefault(r["model"], []).append(r)
-with open("results/summary.md", "w") as f:
+with open("results/summary.md", "w", encoding="utf-8") as f:
     f.write("| model | params | seeds | val p | val ux | val uy | test p | test ux | test uy | "
             "test64 p | test64 ux | test64 uy | ms/sample |\n|" + "---|" * 13 + "\n")
     for name, rs in groups.items():
@@ -112,4 +115,4 @@ with open("results/summary.md", "w") as f:
         cell = [f"{mu:.3f}" + (f" ± {s:.3f}" if len(rs) > 1 else "") for mu, s in zip(m, sd)]
         ms = rs[0]["inference_ms"]
         f.write(f"| {name} | {rs[0]['params']:,} | {len(rs)} | " + " | ".join(cell) + f" | {ms} |\n")
-print(open("results/summary.md").read())
+print(open("results/summary.md", encoding="utf-8").read())

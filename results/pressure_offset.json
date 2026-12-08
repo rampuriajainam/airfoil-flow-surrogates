@@ -1,0 +1,22 @@
+{
+ "cnn_l1_s0": {
+  "val_p": 0.5950738787651062,
+  "val_p_offset_removed": 0.40160298347473145
+ },
+ "unet_l1_s0": {
+  "val_p": 0.5729056596755981,
+  "val_p_offset_removed": 0.3231600224971771
+ },
+ "unet_noskip_l1_s0": {
+  "val_p": 0.5947122573852539,
+  "val_p_offset_removed": 0.3614824116230011
+ },
+ "fno_m32_pad_l1_s0": {
+  "val_p": 0.5148388743400574,
+  "val_p_offset_removed": 0.20271192491054535
+ },
+ "fno_m32_pad_l1_dimless_s0": {
+  "val_p": 0.5004335045814514,
+  "val_p_offset_removed": 0.164703831076622
+ }
+}

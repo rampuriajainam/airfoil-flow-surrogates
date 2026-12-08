@@ -33,6 +33,7 @@ p.add_argument("--lr", type=float, default=1e-3)
 p.add_argument("--modes", type=int, default=16)
 p.add_argument("--pad", type=float, default=0.125)
 p.add_argument("--overfit", action="store_true")
+p.add_argument("--fixed_budget", action="store_true", help="plan epochs from epoch 2 (uses the full budget)")
 p.add_argument("--dimless", action="store_true", help="p/|v|^2, v/|v| targets (breaks protocol, extra run)")
 p.add_argument("--name", default=None)
 p.add_argument("--data", default="../airfoil_data")
@@ -149,11 +150,22 @@ while True:
           f"relL2 p {val_err[0]:.4f} ux {val_err[1]:.4f} uy {val_err[2]:.4f}  {minutes:.1f} min",
           flush=True)
 
-    if n_epochs is None:
-        n_epochs = min(args.max_epochs, max(2, int(budget / (time.time() - t_start))))
+    # Plan the number of epochs from the SECOND epoch: the first one includes cuDNN
+    # warm-up and is much slower. (My first runs used epoch 1 and so stopped early,
+    # see the train_minutes column. Kept as they are; only runs with --fixed_budget use this.)
+    if n_epochs is None and (epoch == 2 or not args.fixed_budget):
+        if args.fixed_budget:
+            t_epoch = time.time() - t_epoch_start
+            n_epochs = epoch + int((budget - (time.time() - t_start)) / t_epoch)
+        else:
+            n_epochs = max(2, int(budget / (time.time() - t_start)))
+        n_epochs = min(args.max_epochs, n_epochs)
         print(f"-> about {n_epochs} epochs fit in {args.minutes} min")
-    if epoch >= n_epochs or time.time() - t_start > budget:
+    t_epoch_start = time.time()
+    if (n_epochs and epoch >= n_epochs) or time.time() - t_start > budget:
         break
+    if n_epochs is None:
+        continue
     # cosine decay from lr to lr/100 over the planned epochs
     for g in opt.param_groups:
         g["lr"] = args.lr * (0.01 + 0.99 * 0.5 * (1 + math.cos(math.pi * epoch / n_epochs)))
@@ -166,6 +178,6 @@ summary = {"name": args.name, "model": args.model, "loss": args.loss, "seed": ar
            "train_minutes": round((time.time() - t_start) / 60, 1),
            "val": best[1], "batch": args.batch, "lr": args.lr,
            "budget_minutes": args.minutes, "max_epochs": args.max_epochs,
-           "dimless": args.dimless}
+           "dimless": args.dimless, "fixed_budget": args.fixed_budget}
 json.dump(summary, open(os.path.join(out_dir, "summary.json"), "w"), indent=1)
 print("best val", best[1], "at epoch", best[2])

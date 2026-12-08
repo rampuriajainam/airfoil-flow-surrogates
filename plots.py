@@ -27,7 +27,7 @@ FINAL = {"CNN": f"cnn_{L}_s0", "U-Net": f"unet_{L}_s0", "U-Net no skips": f"unet
 def load(run):
     s = json.load(open(f"runs/{run}/summary.json"))
     m = build(s["model"], s["modes"] or 16, s["pad"] or 0).to(dev)
-    m.load_state_dict(torch.load(f"runs/{run}/best.pt", map_location=dev))
+    m.load_state_dict(torch.load(f"runs/{run}/best.pt", map_location=dev, weights_only=False))  # own checkpoints; FNO state dict stores its activation
     return m.eval()
 
 
