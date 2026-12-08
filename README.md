@@ -14,6 +14,7 @@ Pressure is hard for all of them. Most of that error is a constant pressure offs
 - Speeds are 10 to 100, angles up to about ±22 degrees. The data is not non-dimensionalised.
 - I follow [PROTOCOL.md](https://github.com/rampuriajainam/wids-airflow-wings/blob/main/PROTOCOL.md): the same 90/10 train/val split (seed 0), the helper's normalisation (mean/std per channel over the train folder), and the relative L2 error per channel on denormalised fields, fluid pixels only.
 - All choices (loss, number of modes, padding) were made on validation. I looked at the test set only at the end.
+- Sanity check: the mean-field baseline gives val error 2.0656 / 0.6999 / 1.0935, exactly the number from week 1 with the course helpers, so split, stats and metric match.
 
 Where I differ from the protocol:
 
@@ -106,8 +107,8 @@ The FFT treats the field as periodic, and our flow is not periodic at the edges,
 | U-Net without skips | 0.636 | 0.072 | 0.188 | 1.100 | 0.355 | 0.702 |
 | FNO | 0.501 | 0.041 | 0.091 | 0.526 | 0.047 | 0.116 |
 
-  The FNO barely changes. The CNN and U-Net double or triple their velocity error, because their 3 x 3 kernels now cover twice the physical distance.
-  So here the FNO does handle a different grid size better, like the paper says.
+  The FNO barely changes. The CNN and U-Net roughly double their velocity error. My guess is that their 3 x 3 kernels now cover twice the physical distance, so the filters they learned no longer fit.
+  So here the FNO does handle a different grid size better, as it is supposed to (the paper shows it for going up in resolution; this is going down).
 
 - **Worst test cases (FNO).** The median test error is p 0.45, ux 0.028, uy 0.064, but a few samples are much worse:
   - Test sample 15 (e221 airfoil) is the slowest flow in the test set, speed 10.5. Its pressure only goes from about -30 to +50, so the small ripples the FNO puts all over the field are large compared to the signal. Relative p error 1.44.
