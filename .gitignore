@@ -6,3 +6,4 @@ runs/
 __pycache__/
 run_all.log
 dimless.log
+*.log
