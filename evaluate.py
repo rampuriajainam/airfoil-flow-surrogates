@@ -12,7 +12,7 @@ import time
 import numpy as np
 import torch
 
-from data import GPUData
+from data import Dimless, DimlessModel, GPUData
 from metrics import relative_l2
 from models import build
 
@@ -72,11 +72,16 @@ for path in sorted(glob.glob("runs/*/summary.json")):
         continue
     model = build(s["model"], s["modes"] or 16, s["pad"] or 0).to(dev)
     model.load_state_dict(torch.load(os.path.join(os.path.dirname(path), "best.pt"), map_location=dev))
+    if s.get("dimless"):
+        model = DimlessModel(model, Dimless(data))
     model.eval()
     label = s["model"] + (f"_m{s['modes']}_" + ("pad" if s["pad"] else "nopad") if s["model"] == "fno" else "")
     notes = (f"{s['loss']} loss on fluid pixels, Adam lr {s['lr']} cosine to {s['lr'] / 100}, "
              f"batch {s['batch']}, {s['epochs']} epochs (best {s['best_epoch']}), "
              f"budget {s['budget_minutes']} min or {s['max_epochs']} epochs on RTX 4060 Laptop")
+    if s.get("dimless"):
+        label += "_dimless"
+        notes += "; targets p/|v|^2 and v/|v| (NOT the protocol normalisation)"
     rows.append(dict(name="jainam", model=label + f"_{s['loss']}", params=s["params"], seed=s["seed"],
                      train_minutes=s["train_minutes"], val=errors(model, data.val),
                      test=errors(model, data.test), test64=errors(model, data.test, 2),
