@@ -116,3 +116,51 @@ class GPUData:
         mean = torch.tensor(self.stats["mean"][3:], device=device).view(1, 3, 1, 1)
         std = torch.tensor(self.stats["std"][3:], device=device).view(1, 3, 1, 1)
         self.denorm = lambda t: t * (std + EPS) + mean
+        self.norm = lambda t: (t - mean) / (std + EPS)
+        self.fs_mean = torch.tensor(self.stats["mean"][:2], device=device).view(1, 2, 1, 1)
+        self.fs_std = torch.tensor(self.stats["std"][:2], device=device).view(1, 2, 1, 1)
+
+
+class Dimless:
+    """Optional, NOT the protocol normalisation (extra experiment, labelled as such).
+
+    Like Thuerey et al. (arXiv 1810.08217): divide pressure by |v|^2 and velocity by |v|,
+    where |v| is the free-stream speed of that sample, then standardise each channel with
+    mean/std over the training part. The model is trained in this space; for the metric
+    the prediction is converted back to the normal (protocol) space, so errors are comparable.
+    """
+
+    def __init__(self, data):
+        self.d = data
+        x, y, _ = data.train
+        s = torch.zeros(3, device=y.device, dtype=torch.float64)
+        s2 = torch.zeros_like(s)
+        for i in range(0, len(x), 256):
+            raw = data.denorm(y[i:i + 256].float()) / self.scale(x[i:i + 256])
+            s += raw.double().sum((0, 2, 3))
+            s2 += (raw.double() ** 2).sum((0, 2, 3))
+        n = len(x) * 128 * 128
+        self.m = (s / n).float().view(1, 3, 1, 1)
+        self.s = (s2 / n - (s / n) ** 2).sqrt().float().view(1, 3, 1, 1)
+
+    def scale(self, x):
+        fs = x[:, :2].float() * (self.d.fs_std + EPS) + self.d.fs_mean     # raw free stream
+        v = fs.pow(2).sum(1).sqrt().amax((-2, -1)).clamp_min(1e-3).view(-1, 1, 1, 1)
+        return torch.cat([v ** 2, v, v], dim=1)
+
+    def to_model(self, y, x):
+        return (self.d.denorm(y.float()) / self.scale(x) - self.m) / self.s
+
+    def to_std(self, pred, x):
+        return self.d.norm((pred * self.s + self.m) * self.scale(x))
+
+
+class DimlessModel(torch.nn.Module):
+    """Wraps a model trained in the Dimless space so it outputs protocol-normalised fields."""
+
+    def __init__(self, net, dimless):
+        super().__init__()
+        self.net, self.dl = net, dimless
+
+    def forward(self, x):
+        return self.dl.to_std(self.net(x), x)

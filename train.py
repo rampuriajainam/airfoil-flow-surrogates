@@ -18,7 +18,7 @@ import time
 import numpy as np
 import torch
 
-from data import GPUData, prepare
+from data import Dimless, GPUData, prepare
 from metrics import relative_l2
 from models import build, count_params
 
@@ -33,6 +33,7 @@ p.add_argument("--lr", type=float, default=1e-3)
 p.add_argument("--modes", type=int, default=16)
 p.add_argument("--pad", type=float, default=0.125)
 p.add_argument("--overfit", action="store_true")
+p.add_argument("--dimless", action="store_true", help="p/|v|^2, v/|v| targets (breaks protocol, extra run)")
 p.add_argument("--name", default=None)
 p.add_argument("--data", default="../airfoil_data")
 args = p.parse_args()
@@ -56,6 +57,7 @@ data = GPUData(dev)
 model = build(args.model, args.modes, args.pad).to(dev)
 opt = torch.optim.Adam(model.parameters(), lr=args.lr)
 n_params = count_params(model)
+dl = Dimless(data) if args.dimless else None
 print(f"{args.name}: {n_params:,} params")
 
 
@@ -74,9 +76,13 @@ def evaluate(split):
     total = torch.zeros(3, device=dev)
     loss = 0.0
     for s in range(0, len(x), 64):
-        pred = model(x[s:s + 64])
-        loss += masked_loss(pred, y[s:s + 64], fluid[s:s + 64]).item() * len(pred)
-        err = relative_l2(data.denorm(pred), data.denorm(y[s:s + 64]), fluid[s:s + 64])
+        xb, yb = x[s:s + 64], y[s:s + 64]
+        pred = model(xb)
+        target = dl.to_model(yb, xb) if dl else yb
+        loss += masked_loss(pred, target, fluid[s:s + 64]).item() * len(pred)
+        if dl:
+            pred = dl.to_std(pred, xb)
+        err = relative_l2(data.denorm(pred), data.denorm(yb), fluid[s:s + 64])
         total += err * len(pred)
     return loss / len(x), (total / len(x)).tolist()
 
@@ -102,6 +108,9 @@ if args.overfit:
     raise SystemExit
 
 x_tr, y_tr, f_tr = data.train
+if dl:   # replace the training targets by the dimensionless ones (in place, chunked)
+    for s in range(0, len(x_tr), 256):
+        y_tr[s:s + 256] = dl.to_model(y_tr[s:s + 256], x_tr[s:s + 256]).half()
 n = len(x_tr)
 gen = torch.Generator(device=dev).manual_seed(args.seed)
 budget = args.minutes * 60
@@ -156,6 +165,7 @@ summary = {"name": args.name, "model": args.model, "loss": args.loss, "seed": ar
            "params": n_params, "epochs": epoch, "best_epoch": best[2],
            "train_minutes": round((time.time() - t_start) / 60, 1),
            "val": best[1], "batch": args.batch, "lr": args.lr,
-           "budget_minutes": args.minutes, "max_epochs": args.max_epochs}
+           "budget_minutes": args.minutes, "max_epochs": args.max_epochs,
+           "dimless": args.dimless}
 json.dump(summary, open(os.path.join(out_dir, "summary.json"), "w"), indent=1)
 print("best val", best[1], "at epoch", best[2])
